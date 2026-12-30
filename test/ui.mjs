@@ -115,6 +115,8 @@ try {
     await nav('记录'); ok('操作有记录', await p.has('李四 在 docs/05_客户项目/02_乙公司：跟随上级 → 看不到')); await shot('记录'); await p.click('docs 提交'); await p.zz(500); ok('提交记录', await p.has('r1'))
     await nav('服务设置'); ok('服务运行中', await p.has('SVN 服务正在运行')); await p.click('立即备份'); ok('页面上能备份', await p.until("return document.body.innerText.includes('最近一次成功')", 15000)); await shot('服务')
 
+    await nav('目录权限'); await ready(); ok('每个格子都直接写出权限', await p.ev("return [...document.querySelectorAll('.tbl .cell')].every(e=>{const t=e.querySelector('.lv');return ['可改','只看','看不到'].includes(t.innerText)&&e.getAttribute('aria-label').endsWith(t.innerText)&&t.scrollWidth<=t.clientWidth+1})"))
+
     // 小屏
     for (const [a, b, t] of [[1280, 720, '笔记本'], [390, 844, '手机']]) {
       await p.size(a, b)

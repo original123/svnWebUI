@@ -152,7 +152,7 @@ function clearGone() {
 <template>
   <div class="page pg">
     <div class="head">
-      <div class="t"><h1>目录权限</h1><p>先给角色设好，个别人不一样再单独改。点格子就能改，保存后马上生效。</p></div>
+      <div class="t"><h1>目录权限</h1><p>格子里写的就是现在的权限，点一下就能改。一批人一起改，改角色那一行；个别人不一样，再改本人那一行。</p></div>
     </div>
     <div v-if="!repos.length" class="card empty"><h2>还没有仓库</h2><p>到“仓库”页面新建一个，再回来设权限。</p></div>
     <template v-else>
@@ -218,8 +218,8 @@ function clearGone() {
         <div v-if="!groups.length" class="empty"><h2>没有找到人</h2><p>换个关键词，或取消“只看单独设过的人”。</p></div>
       </div>
       <div class="legend small sub">
-        <span><LevelBadge mini level="rw" strong /><LevelBadge mini level="r" strong /><LevelBadge mini level="no" strong />在这里单独设过</span>
-        <span class="ics"><LevelBadge mini level="rw" /><LevelBadge mini level="r" /><LevelBadge mini level="no" />只有图标：跟着角色或上级走</span>
+        <span><LevelBadge mini level="rw" strong /><LevelBadge mini level="r" strong /><LevelBadge mini level="no" strong />有底色：在这里单独设过</span>
+        <span class="ics"><LevelBadge mini level="rw" /><LevelBadge mini level="r" /><LevelBadge mini level="no" />没底色：跟着角色或上级走</span>
         <span class="sp" /><span>点人名设更细的目录，点列名看谁能访问</span>
       </div>
     </template>
@@ -301,10 +301,11 @@ button.nm:hover b { color: var(--main) }
 .person b { display: block; color: var(--ink); font-weight: 550 } .person small { color: var(--faint); font-size: 12px }
 .person:hover b { color: var(--main) }
 .cell { position: relative; padding: 2px; border: 0; border-radius: 9px; background: none }
-.cell:hover { background: #e4eaf4 }
+.cell:hover, .cell:focus-visible { background: #e4eaf4 }
+.tbl .cell:hover::after, .tbl .cell:focus-visible::after { content: ""; position: absolute; right: 4px; top: 50%; width: 5px; height: 5px; margin-top: -5px; border: solid var(--sub); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) }
 .dp { position: absolute; right: -5px; top: -3px; padding: 0 5px; border-radius: 8px; background: var(--main); color: #fff; font-style: normal; font-weight: 600; font-size: 10.5px; line-height: 16px }
 .legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 26px; margin-top: 12px }
-.legend > span { display: flex; align-items: center; gap: 4px } .legend .lv:last-of-type { margin-right: 5px } .ics .lv { min-width: 24px }
+.legend > span { display: flex; align-items: center; gap: 4px } .legend .lv:last-of-type { margin-right: 5px } .legend .lv { min-width: 0 }
 .savebar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 12px 14px 12px 18px; border-radius: 12px; background: #fff; border: 1px solid #c9d5f5; box-shadow: var(--sh2) }
 .savebar b { color: var(--ink) }
 .ft { flex: 1; align-self: center }
