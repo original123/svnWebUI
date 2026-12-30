@@ -88,7 +88,7 @@ public class SessionApi extends ApiBase {
 			if (!needSetup()) {
 				throw new ApiException("已经初始化过了，请直接登录");
 			}
-			String key = "setup|" + ctx.remoteIp();
+			String key = "setup|" + auth.clientIp(ctx);
 			auth.checkLimit(key);
 			if (!Auth.same(setupToken(), str(b, "token", 64))) {
 				auth.fail(key);
@@ -123,7 +123,8 @@ public class SessionApi extends ApiBase {
 		JSONObject b = body(ctx);
 		String name = str(b, "name", 64);
 		// 同一来源试同一账号 8 次就锁；同一来源试很多账号、很多来源试同一账号，用宽一些的上限，免得办公室共用出口的人互相影响
-		String k0 = "login|" + ctx.remoteIp() + "|" + name, k1 = "ip|" + ctx.remoteIp(), k2 = "name|" + name;
+		String ip = auth.clientIp(ctx);
+		String k0 = "login|" + ip + "|" + name, k1 = "ip|" + ip, k2 = "name|" + name;
 		auth.checkLimit(k0);
 		auth.checkLimit(k1, 40);
 		auth.checkLimit(k2, 100);

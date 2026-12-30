@@ -35,6 +35,14 @@ public class Auth {
 	private final Map<String, Deque<Long>> fails = new ConcurrentHashMap<>();
 	@Inject
 	SqlHelper sqlHelper;
+	/** 前面有自己的反向代理时，填代理写入真实来源 IP 的请求头，如 X-Real-IP。不填就不信任任何请求头，防止伪造 */
+	@Inject("${proxy.ipHeader:}")
+	String ipHeader;
+
+	public String clientIp(Context ctx) {
+		String h = ipHeader == null || ipHeader.isEmpty() ? null : ctx.header(ipHeader);
+		return h == null || h.trim().isEmpty() ? ctx.remoteIp() : h.trim();
+	}
 
 	public static String randomToken() {
 		byte[] b = new byte[32];

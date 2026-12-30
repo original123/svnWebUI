@@ -13,8 +13,8 @@ def port(): s = socket.socket(); s.bind(('127.0.0.1', 0)); p = s.getsockname()[1
 P, S = port(), port()
 class Api:
     def __init__(s): s.o = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-    def __call__(s, path, body=None, head=True):
-        q = urllib.request.Request(f'http://127.0.0.1:{P}/api/{path}', None if body is None else json.dumps(body).encode(), {'Content-Type': 'application/json', **({'X-Requested-With': 'svnwebui'} if head else {})})
+    def __call__(s, path, body=None, head=True, ip=None):
+        q = urllib.request.Request(f'http://127.0.0.1:{P}/api/{path}', None if body is None else json.dumps(body).encode(), {'Content-Type': 'application/json', **({'X-Requested-With': 'svnwebui'} if head else {}), **({'X-Real-IP': ip} if ip else {})})
         try:
             with s.o.open(q, timeout=60) as r: return r.status, json.loads(r.read() or b'null')
         except urllib.error.HTTPError as e:
@@ -24,8 +24,8 @@ class Api:
 def sh(*a): return subprocess.run(a, capture_output=True, text=True, timeout=60)
 def svn(u, pw, *a, p=None): return sh('svn', *a, '--non-interactive', '--no-auth-cache', '--config-dir', str(W/'cfg'), '--username', u, '--password', pw)
 U = lambda repo, d='', p=None: f'svn://127.0.0.1:{p or S}/{repo}' + quote(d if d != '/' else '') + ('@' if '@' in d else '')
-def start():
-    procs.append(subprocess.Popen([JAVA, '-Dfile.encoding=UTF-8', '-Xmx256m', '-jar', str(JAR), f'--server.port={P}', f'--project.home={H}', f'--svn.port={S}', f'--backup.dir={W}/bak'], stdout=open(W/'app.log', 'a'), stderr=subprocess.STDOUT, start_new_session=True))
+def start(*opt):
+    procs.append(subprocess.Popen([JAVA, '-Dfile.encoding=UTF-8', '-Xmx256m', '-jar', str(JAR), f'--server.port={P}', f'--project.home={H}', f'--svn.port={S}', f'--backup.dir={W}/bak', *opt], stdout=open(W/'app.log', 'a'), stderr=subprocess.STDOUT, start_new_session=True))
     for _ in range(120):
         try: Api()('boot'); return
         except Exception: time.sleep(.25)
@@ -145,6 +145,9 @@ try:
     c, j = a('service/save', {'port': str(P), 'host': ''}); ok('端口被占用时恢复原端口', c == 400 and a('service')[1]['running'] and a('service')[1]['port'] == str(np), j); S = np
     stop(); start(); a = Api(); ok('重启后能登录', a('login', {'name': 'boss', 'pass': adm['pass']})[0] == 200); ok('重启后服务和仓库正常', a('service')[1]['running'] and len(a('repos')[1]) == 1); ok('重启没有影响别的 svnserve', procs[0].poll() is None)
     x = Api(); [x('login', {'name': 'boss', 'pass': 'bad'}) for _ in range(8)]; ok('连续输错被锁定', x('login', {'name': 'boss', 'pass': adm['pass']})[0] == 429)
+    good = {'name': 'boss', 'pass': adm['pass']}; ok('没配置代理时，伪造来源 IP 绕不过锁定', x('login', good, ip='203.0.113.9')[0] == 429)
+    stop(); start('--proxy.ipHeader=X-Real-IP'); [x('login', {**good, 'pass': 'bad'}, ip='203.0.113.1') for _ in range(8)]
+    ok('配置代理后按真实来源 IP 限速', x('login', good, ip='203.0.113.1')[0] == 429 and x('login', good, ip='203.0.113.2')[0] == 200)
 finally:
     for p in procs: p.terminate(); p.wait(20)
     f = H/'svnserve.pid'
