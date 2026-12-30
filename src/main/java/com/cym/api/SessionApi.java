@@ -157,6 +157,9 @@ public class SessionApi extends ApiBase {
 		List<ProjectOwner> owners = sqlHelper.findAll(ProjectOwner.class);
 		owners.sort((a, b) -> a.getPath().compareTo(b.getPath()));
 		for (Repository r : sqlHelper.findAll(Repository.class)) {
+			if (!svnRead.dir(r).isDirectory()) {
+				continue;
+			}
 			PermService.Snapshot s = permService.snapshot(r);
 			Map<String, List<String>> seen = new HashMap<>();
 			String root = s.effective(u.getId(), "/");
@@ -188,7 +191,7 @@ public class SessionApi extends ApiBase {
 	/** 目录可能已改名或删除，不存在的不给地址 */
 	private boolean exists(Repository r, String path, Map<String, List<String>> seen) {
 		try {
-			return svnRead.exists(r, path, seen);
+			return svnRead.exists(r, path, seen, true);
 		} catch (ApiException e) {
 			return false;
 		}
@@ -199,7 +202,11 @@ public class SessionApi extends ApiBase {
 	public Map<String, Object> password(Context ctx) {
 		JSONObject b = body(ctx);
 		return tx(() -> {
-			User u = me(ctx);
+			// 重新查一次，避免把刚被停用或降级的状态写回去
+			User u = user(me(ctx).getId());
+			if (!active(u)) {
+				throw new ApiException(401, "账号已停用");
+			}
 			String key = "pass|" + u.getId();
 			auth.checkLimit(key);
 			if (!Auth.same(u.getPass(), b.getStr("old", ""))) {

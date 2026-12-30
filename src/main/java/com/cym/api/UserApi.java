@@ -164,10 +164,10 @@ public class UserApi extends ApiBase {
 				setRole(u.getId(), roleId);
 			}
 			u.setTrueName(tn);
-			u.setType(adm ? 1 : 0);
-			if (adm) {
+			if (adm && !admin(u)) {
 				u.setAllowLogin(1);
 			}
+			u.setType(adm ? 1 : 0);
 			sqlHelper.updateById(u);
 			configService.refresh();
 			return map("ok", true);

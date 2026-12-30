@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, provide, reactive, ref, watch } from 'vue'
 import { ChevronDown, ChevronRight, FolderTree, Lock, Search, Undo2, Users } from '@lucide/vue'
-import { api, ApiError, levelText, loadPeople, run, showName, splitName, store, toast, type Level, type Repo, type Role, type User } from '../api'
+import { api, ApiError, levelText, loadPeople, loadRepos, run, showName, splitName, store, toast, type Level, type Repo, type Role, type User } from '../api'
 import { guard } from '../guard'
 import Avatar from '../ui/Avatar.vue'
 import LevelBadge from '../ui/Level.vue'
@@ -22,9 +22,10 @@ const who = ref<{ t: Kind; id: string; user?: User; name: string } | null>(null)
 const dir = ref<string | null>(null)
 const kids = ref<string[]>([])
 
+let seq = 0
 async function load(keep: { type: Kind; id: string; path: string; level: Level | null }[] = []) {
   if (!repo.value) { data.loading = false; return }
-  const id = repo.value.id
+  const id = repo.value.id, me = ++seq
   // 换仓库时先清空，绝不能把上一个仓库的修改存到这个仓库
   if (data.repoId !== id) Object.assign(data, { repoId: id, ver: '', dirs: [], gone: [], base: {}, now: {} })
   data.loading = true
@@ -32,15 +33,17 @@ async function load(keep: { type: Kind; id: string; path: string; level: Level |
   menu.value = null
   sessionStorage.setItem('repo', id)
   try {
-    const [j] = await Promise.all([api<{ ver: string; all: Level; dirs: string[]; rows: Row[]; gone: string[] }>('perm?repoId=' + id), loadPeople()])
-    if (repo.value.id !== id) return
+    const [j] = await Promise.all([api<{ ver: string; all: Level; dirs: string[]; rows: Row[]; gone: string[] }>('perm?repoId=' + id), loadPeople(), loadRepos()])
+    // 只认最后一次请求的结果
+    if (me !== seq) return
+    repo.value = store.repos.find((r) => r.id === id) || repo.value
     const m: Map1 = {}
     for (const r of j.rows) m[keyOf(r.type, r.id, r.path)] = r.level
     const now = { ...m }
     for (const c of keep) c.level ? (now[keyOf(c.type, c.id, c.path)] = c.level) : delete now[keyOf(c.type, c.id, c.path)]
     Object.assign(data, { ver: j.ver, all: j.all, dirs: j.dirs, gone: j.gone, base: m, now })
   } catch (e) {
-    if (repo.value.id !== id) return
+    if (me !== seq) return
     data.err = (e as Error).message
   }
   data.loading = false
@@ -104,7 +107,7 @@ function pick(l: Level | null) {
 provide('perm', { eff, own, isChanged, open })
 
 function choose(r: Repo) {
-  if (r.id === repo.value?.id) return
+  if (r.id === repo.value?.id || saving.value) return
   if (guard.dirty) next.value = r
   else { repo.value = r; load() }
 }
@@ -249,7 +252,7 @@ function clearGone() {
 
     <LevelMenu v-if="menu && !who && !dir" :key="keyOf(menu.t, menu.id, menu.path)" :anchor="menu.anchor" :title="nameOf(menu.t, menu.id) + ' · ' + dirName(menu.path)" :value="own(menu.t, menu.id, menu.path) ?? null" :inherit="inherited(data.now, data.all, menu.t, menu.id, menu.path, menu.user)" @pick="pick" @close="menu = null" />
 
-    <Modal v-if="review" :title="`确认 ${changes.length} 处修改`" :sub="repo!.name + '，保存后马上生效'" :width="620" @close="review = false">
+    <Modal v-if="review" :title="`确认 ${changes.length} 处修改`" :sub="repo!.name + '，保存后马上生效'" :width="620" :locked="saving" @close="review = false">
       <div class="rv">
         <div v-for="c in changes" :key="keyOf(c.type, c.id, c.path)">
           <span class="a"><Users v-if="c.type === 'role'" :size="15" /><b>{{ nameOf(c.type, c.id) }}</b></span>
@@ -257,7 +260,7 @@ function clearGone() {
           <span class="v"><small>{{ c.old ? levelText(c.old) : '跟随' }}</small><ChevronRight :size="14" /><LevelBadge v-if="c.level" :level="c.level" strong /><span v-else class="tag">跟随</span></span>
         </div>
       </div>
-      <template #foot><button class="btn" @click="review = false">再改改</button><button class="btn main" :disabled="saving || data.loading || !!data.err" @click="save">{{ saving ? '正在保存…' : '保存并生效' }}</button></template>
+      <template #foot><button class="btn" :disabled="saving" @click="review = false">再改改</button><button class="btn main" :disabled="saving || data.loading || !!data.err" @click="save">{{ saving ? '正在保存…' : '保存并生效' }}</button></template>
     </Modal>
     <Modal v-if="showGone" title="已改名或删除的目录" sub="如果目录是改了名，请先给新目录设好权限，再清掉这些旧设置" :width="620" @close="showGone = false">
       <div class="rv"><div v-for="[t, id, p] in goneRows" :key="keyOf(t, id, p)"><span class="a"><b>{{ nameOf(t, id) }}</b></span><span class="p" :title="p">{{ p.slice(1) }}</span><LevelBadge :level="data.now[keyOf(t, id, p)]" strong /></div></div>

@@ -34,14 +34,15 @@ public class SvnRead {
 		return new File(homeConfig.home + "repo");
 	}
 
-	/** 目录现在还在不在。seen 缓存已经读过的上级目录 */
-	public boolean exists(Repository r, String path, Map<String, List<String>> seen) {
+	/** 目录现在还在不在。seen 缓存已经读过的上级目录；file 为 true 时文件也算 */
+	public boolean exists(Repository r, String path, Map<String, List<String>> seen, boolean file) {
 		int i = path.lastIndexOf('/');
 		String up = i <= 0 ? "/" : path.substring(0, i);
-		if (!"/".equals(up) && !seen.containsKey(up) && !exists(r, up, seen)) {
+		if (!"/".equals(up) && !seen.containsKey(up) && !exists(r, up, seen, false)) {
 			return false;
 		}
-		return seen.computeIfAbsent(up, k -> dirs(r, k)).contains(path.substring(i + 1));
+		String name = path.substring(i + 1);
+		return seen.computeIfAbsent(up, k -> dirs(r, k)).contains(name) || file && ls(r, up, true).contains(name);
 	}
 
 	private String url(Repository r, String path) {
@@ -84,11 +85,15 @@ public class SvnRead {
 
 	/** 下一级目录名，按名称排序 */
 	public List<String> dirs(Repository r, String path) {
+		return ls(r, path, false);
+	}
+
+	private List<String> ls(Repository r, String path, boolean file) {
 		List<String> res = new ArrayList<>();
 		NodeList n = xml("svn", "ls", "--xml", "--non-interactive", url(r, path)).getElementsByTagName("entry");
 		for (int i = 0; i < n.getLength(); i++) {
 			Element e = (Element) n.item(i);
-			if ("dir".equals(e.getAttribute("kind"))) {
+			if (file || "dir".equals(e.getAttribute("kind"))) {
 				res.add(text(e, "name"));
 			}
 		}

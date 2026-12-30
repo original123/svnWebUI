@@ -67,13 +67,20 @@ public class SvnServe {
 		return true;
 	}
 
+	/** 所有仓库共用一份配置，不改动仓库自带的 conf；没登记的仓库在 authz 里没有授权，谁都进不去 */
+	public String writeConf() {
+		File f = new File(homeConfig.home + "svnserve.conf");
+		FileUtil.writeUtf8String("# 由 svnWebUI 生成，每次启动都会覆盖\n[general]\nanon-access = none\nauth-access = write\npassword-db = repo/passwd\nauthz-db = repo/authz\n", f);
+		return f.getPath();
+	}
+
 	/** 启动失败时返回原因 */
 	public synchronized String start(String port) {
 		if (runningPid() != null) {
 			return null;
 		}
 		FileUtil.del(pidFile());
-		Cmd c = Cmd.run(10, "svnserve", "-d", "-r", root(), "--listen-port", port, "--pid-file", pidFile().getPath());
+		Cmd c = Cmd.run(10, "svnserve", "-d", "-r", root(), "--config-file", writeConf(), "--listen-port", port, "--pid-file", pidFile().getPath());
 		for (int i = 0; i < 20 && runningPid() == null; i++) {
 			sleep(100);
 		}

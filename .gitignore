@@ -37,7 +37,3 @@ build/
 /.local/
 /web/node_modules/
 /src/main/resources/static/ui/
-
-### docker compose 的数据 ###
-/data/
-/backup/

@@ -28,13 +28,13 @@ import com.cym.model.Setting;
 import com.cym.model.User;
 import com.cym.model.WebHook;
 import com.cym.sqlhelper.utils.ConditionAndWrapper;
+import com.cym.sqlhelper.utils.JdbcTemplate;
 import com.cym.sqlhelper.utils.SqlHelper;
 import com.cym.utils.Cmd;
 import com.cym.utils.SvnAdminUtils;
 import com.cym.utils.SystemTool;
 
 import cn.hutool.core.io.FileUtil;
-import cn.hutool.core.io.resource.ClassPathResource;
 import cn.hutool.core.util.RuntimeUtil;
 import cn.hutool.core.util.StrUtil;
 
@@ -56,7 +56,10 @@ public class ConfigService {
 	SvnAdminUtils svnAdminUtils;
 	@Inject
 	PermService permService;
+	@Inject
+	JdbcTemplate jdbcTemplate;
 
+	/** 按数据库重新生成账号和权限文件。先全部写成临时文件，等事务提交后再替换 */
 	public synchronized void refresh() {
 		String passwd = null;
 		if (SystemTool.inDocker() && "http".equals(settingService.get("protocol"))) {
@@ -89,25 +92,15 @@ public class ConfigService {
 				passwdLines.add(user.getName() + " = " + user.getPass());
 			}
 		}
-		writeSafe(passwdLines, passwd);
 
 		// 权限
-		String want = new ClassPathResource("file/svnserve.conf").readUtf8Str().trim();
 		List<Repository> repositories = sqlHelper.findAll(Repository.class);
 		repositories.removeIf(r -> unsafe("仓库", r.getName()));
-		List<String> authzLines = permService.renderAuthz(repositories, userList, svnAdminUtils.adminUserName);
-		for (Repository repository : repositories) {
-			// 拷贝配置文件
-			String svnserve_conf = homeConfig.home + "/repo/" + repository.getName() + "/conf/svnserve.conf";
-			File conf = new File(svnserve_conf);
-			// 仓库目录不在了就不要重新建出半个空目录
-			if (new File(conf.getParentFile().getParentFile(), "db").isDirectory() && !(conf.exists() && want.equals(FileUtil.readUtf8String(conf)))) {
-				FileUtil.mkdir(conf.getParentFile());
-				writeSafe(java.util.Collections.singletonList(want), svnserve_conf);
-			}
-		}
-
-		writeSafe(authzLines, authz);
+		Runnable a = prepare(passwdLines, passwd), b = prepare(permService.renderAuthz(repositories, userList, svnAdminUtils.adminUserName), authz);
+		jdbcTemplate.afterCommit(() -> {
+			a.run();
+			b.run();
+		});
 
 		// 目录授权
 		if (SystemTool.inDocker() && "http".equals(settingService.get("protocol"))) {
@@ -124,10 +117,9 @@ public class ConfigService {
 		return bad;
 	}
 
-	/** 先写临时文件再替换，svnserve 不会读到写了一半的内容；文件只允许属主读写 */
-	private void writeSafe(List<String> lines, String path) {
-		Path target = Paths.get(path);
-		Path temp = Paths.get(path + ".tmp");
+	/** 先写好临时文件，返回的动作负责替换，svnserve 不会读到写了一半的内容；文件只允许属主读写 */
+	private Runnable prepare(List<String> lines, String path) {
+		Path target = Paths.get(path), temp = Paths.get(path + ".tmp");
 		try {
 			Files.deleteIfExists(temp);
 			Files.createFile(temp);
@@ -136,10 +128,16 @@ public class ConfigService {
 				Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("rw-------"));
 			}
 			Files.write(temp, (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8));
-			Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
 		} catch (IOException e) {
 			throw new IllegalStateException("写入 " + target.getFileName() + " 失败", e);
 		}
+		return () -> {
+			try {
+				Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			} catch (IOException e) {
+				throw new IllegalStateException("更新 " + target.getFileName() + " 失败", e);
+			}
+		};
 	}
 
 	public AsycPack getAsycPack() {

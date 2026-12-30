@@ -34,27 +34,44 @@ public class JdbcTemplate {
 	static Logger logger = LoggerFactory.getLogger(JdbcTemplate.class);
 	/** 当前线程正在进行的事务 */
 	private final ThreadLocal<Connection> tx = new ThreadLocal<>();
+	private final ThreadLocal<Runnable> after = new ThreadLocal<>();
+
+	/** 事务里：等提交成功后再执行（只保留最后一次）；不在事务里：立即执行 */
+	public void afterCommit(Runnable r) {
+		if (tx.get() == null) {
+			r.run();
+		} else {
+			after.set(r);
+		}
+	}
 
 	/** 里面的读写要么全部生效，要么全部撤销 */
 	public <T> T transaction(Callable<T> work) throws Exception {
 		if (tx.get() != null) {
 			return work.call();
 		}
+		T res;
+		Runnable r;
 		try (Connection c = dataSourceEmbed.getDataSource().getConnection()) {
 			c.setAutoCommit(false);
 			tx.set(c);
 			try {
-				T res = work.call();
+				res = work.call();
 				c.commit();
-				return res;
+				r = after.get();
 			} catch (Throwable e) {
 				c.rollback();
 				throw e;
 			} finally {
 				tx.remove();
+				after.remove();
 				c.setAutoCommit(true);
 			}
 		}
+		if (r != null) {
+			r.run();
+		}
+		return res;
 	}
 	
 	public List<Map<String, Object>> queryForList(String formatSql, Object... array) {

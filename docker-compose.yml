@@ -1,7 +1,7 @@
 # 启动：docker compose up -d
 # 首次打开网页要输入初始化口令：docker compose exec svnwebui cat /home/svnWebUI/setup-token.txt
-# 恢复备份：停掉容器，把 backup/repo 下的仓库复制回 data/repo，
-#           把 backup/db 里最新的一份复制成 data/sqlite.db，再启动
+# 恢复备份：停掉容器，把 /backup/repo 下的仓库复制回 /home/svnWebUI/repo，
+#           把 /backup/db 里最新的一份复制成 /home/svnWebUI/sqlite.db，再启动
 services:
   svnwebui:
     build: .
@@ -18,8 +18,15 @@ services:
       - "6060:6060"
       - "3690:3690"
     volumes:
-      - ./data:/home/svnWebUI
-      # 最好放在另一块盘上
-      - ./backup:/backup
+      - data:/home/svnWebUI
+      - backup:/backup
+      # 也可以换成服务器上的目录（备份最好放另一块盘），要先建好并改属主：
+      #   mkdir -p /srv/svn /backup/svn && chown 1000:1000 /srv/svn /backup/svn
+      # - /srv/svn:/home/svnWebUI
+      # - /backup/svn:/backup
     logging:
       options: { max-size: "20m", max-file: "5" }
+
+volumes:
+  data:
+  backup:

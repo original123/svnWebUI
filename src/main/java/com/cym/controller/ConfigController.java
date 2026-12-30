@@ -119,7 +119,7 @@ public class ConfigController extends BaseController {
 			try {
 				if (SystemTool.isWindows()) {
 					// 使用vbs后台运行
-					String cmd = homeConfig.home + "/subversion/bin/svnserve.exe -d -r " + (homeConfig.home + "repo").replace("/", "\\") + " --listen-port " + port;
+					String cmd = homeConfig.home + "/subversion/bin/svnserve.exe -d -r " + (homeConfig.home + "repo").replace("/", "\\") + " --config-file " + svnServe.writeConf().replace("/", "\\") + " --listen-port " + port;
 					logger.info(cmd);
 					Runtime.getRuntime().exec(cmd);
 				} else {

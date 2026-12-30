@@ -36,13 +36,14 @@ public abstract class ApiBase {
 	@Inject
 	protected JdbcTemplate jdbcTemplate;
 
-	/** 数据库和权限文件一起生效；中途出错时数据库撤销，权限文件按撤销后的数据重新生成 */
+	/** 数据库整批提交后才替换权限文件；中途出错整批撤销。提交后、替换前崩溃的话，启动时会按数据库重新生成 */
 	protected <T> T tx(Callable<T> work) {
 		synchronized (LOCK) {
 			try {
 				return jdbcTemplate.transaction(work);
 			} catch (Exception e) {
 				if (!(e instanceof ApiException)) {
+					// 可能是提交后替换文件失败，按数据库现状再生成一次
 					try {
 						configService.refresh();
 					} catch (RuntimeException e2) {

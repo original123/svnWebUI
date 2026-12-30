@@ -80,11 +80,9 @@ public class Backup {
 				errs.add("备份目录不能写入：" + dir);
 			} else {
 				for (Repository r : sqlHelper.findAll(Repository.class)) {
-					if (svnRead.dir(r).isDirectory()) {
-						String e = copy(r, new File(repos, r.getName()));
-						if (e != null) {
-							errs.add(r.getName() + "：" + e);
-						}
+					String e = svnRead.dir(r).isDirectory() ? copy(r, new File(repos, r.getName())) : "仓库文件不见了";
+					if (e != null) {
+						errs.add(r.getName() + "：" + e);
 					}
 				}
 				copyDb(db);
@@ -93,16 +91,24 @@ public class Backup {
 			logger.error("备份出错", e);
 			errs.add(String.valueOf(e.getMessage()));
 		} finally {
-			String err = String.join("；", errs);
-			settingService.set("backup.error", err.length() > 500 ? err.substring(0, 500) : err);
-			settingService.set("backup.time", String.valueOf(System.currentTimeMillis()));
-			if (errs.isEmpty()) {
-				settingService.set("backup.ok", String.valueOf(System.currentTimeMillis()));
-				logger.info("备份完成：{}", dir);
-			} else {
-				logger.error("备份失败：{}", err);
+			try {
+				report(String.join("；", errs));
+			} catch (Exception e) {
+				logger.error("备份结果没有记下来", e);
+			} finally {
+				busy.set(false);
 			}
-			busy.set(false);
+		}
+	}
+
+	private void report(String err) {
+		settingService.set("backup.error", err.length() > 500 ? err.substring(0, 500) : err);
+		settingService.set("backup.time", String.valueOf(System.currentTimeMillis()));
+		if (err.isEmpty()) {
+			settingService.set("backup.ok", String.valueOf(System.currentTimeMillis()));
+			logger.info("备份完成：{}", dir);
+		} else {
+			logger.error("备份失败：{}", err);
 		}
 	}
 

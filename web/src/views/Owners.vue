@@ -34,9 +34,9 @@ const shown = computed(() => {
 })
 let queue = Promise.resolve()
 /** 一个一个存，连续勾选时不会互相覆盖 */
-function save(i: Item, patch: Partial<Item>) {
+function save(i: Item, patch: () => Partial<Item>) {
   const id = repoId.value
-  return (queue = queue.then(() => save1(id, i, patch)))
+  return (queue = queue.then(() => save1(id, i, patch())))
 }
 async function save1(id: string, i: Item, patch: Partial<Item>) {
   const old = { ...i }
@@ -44,10 +44,13 @@ async function save1(id: string, i: Item, patch: Partial<Item>) {
   if (await run(() => api('owners/save', { repoId: id, path: i.path, owner: i.owner, members: i.members, status: i.status }))) toast('已保存')
   else Object.assign(i, old)
 }
-async function toggle(id: string) {
+function pick(i: Item, k: 'owner' | 'status', e: Event) {
+  const v = (e.target as HTMLSelectElement).value
+  save(i, () => ({ [k]: v }))
+}
+function toggle(id: string) {
   const i = edit.value!
-  await queue
-  await save(i, { members: i.members.includes(id) ? i.members.filter((x) => x !== id) : [...i.members, id] })
+  save(i, () => ({ members: i.members.includes(id) ? i.members.filter((x) => x !== id) : [...i.members, id] }))
 }
 </script>
 
@@ -66,12 +69,12 @@ async function toggle(id: string) {
       <div class="card">
         <div v-for="i in t.items" :key="i.path" class="row">
           <span class="no mono">{{ splitName(i.name).no }}</span><b :title="i.path">{{ splitName(i.name).name.replace(/_/g, ' ') }}</b>
-          <select class="input" :class="{ nil: !i.owner }" :value="i.owner" :aria-label="i.name + ' 负责人'" @change="save(i, { owner: ($event.target as HTMLSelectElement).value })">
+          <select class="input" :class="{ nil: !i.owner }" :value="i.owner" :aria-label="i.name + ' 负责人'" @change="pick(i, 'owner', $event)">
             <option value="">指定负责人</option><option v-for="u in act" :key="u.id" :value="u.id">{{ showName(u) }}</option>
             <option v-if="i.owner && !act.some((u) => u.id === i.owner)" :value="i.owner">{{ showName(userById(i.owner)) || '已删除' }}（已停用）</option>
           </select>
           <button class="mb" :aria-label="i.name + ' 参与人'" @click="edit = i"><template v-if="i.members.length"><Avatar v-for="m in i.members.slice(0, 4)" :key="m" :user="userById(m) || { name: '?', trueName: '' }" :size="26" :title="showName(userById(m))" /><small v-if="i.members.length > 4">+{{ i.members.length - 4 }}</small></template><span v-else class="ad"><UserRoundPlus :size="15" />参与人</span></button>
-          <select class="input st" :class="i.status" :value="i.status" :aria-label="i.name + ' 状态'" @change="save(i, { status: ($event.target as HTMLSelectElement).value })"><option v-for="(v, k) in ST" :key="k" :value="k">{{ v }}</option></select>
+          <select class="input st" :class="i.status" :value="i.status" :aria-label="i.name + ' 状态'" @change="pick(i, 'status', $event)"><option v-for="(v, k) in ST" :key="k" :value="k">{{ v }}</option></select>
         </div>
       </div>
     </section>

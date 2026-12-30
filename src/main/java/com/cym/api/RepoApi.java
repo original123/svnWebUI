@@ -33,10 +33,10 @@ import com.cym.sqlhelper.bean.Page;
 import com.cym.sqlhelper.bean.Sort;
 import com.cym.sqlhelper.bean.Sort.Direction;
 import com.cym.sqlhelper.utils.ConditionAndWrapper;
+import com.cym.utils.Cmd;
 import com.cym.utils.JsonResult;
 import com.cym.utils.PathUtls;
 
-import cn.hutool.core.io.FileUtil;
 import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 
@@ -85,34 +85,38 @@ public class RepoApi extends ApiBase {
 	public Map<String, Object> create(Context ctx) {
 		String name = str(body(ctx), "name", 64);
 		checkRepoName(name);
-		return tx(() -> {
+		synchronized (LOCK) {
 			if (repositoryService.getByName(name, null) != null) {
 				throw new ApiException("已经有同名仓库");
 			}
 			if (repositoryService.hasDir(name)) {
 				throw new ApiException("服务器上已有这个仓库目录，请用“扫描已有仓库”添加");
 			}
-			repositoryService.insertOrUpdate(name);
-			Repository r = repositoryService.getByName(name, null);
-			if (svnRead.youngest(r) < 0) {
-				sqlHelper.deleteById(r.getId(), Repository.class);
-				throw new ApiException("仓库创建失败，请确认服务器装了 Subversion 且目录可写");
+			Repository r = new Repository();
+			r.setName(name);
+			Cmd c = Cmd.run(60, "svnadmin", "create", svnRead.dir(r).getPath());
+			if (!c.ok() || svnRead.youngest(r) < 0) {
+				throw new ApiException("仓库创建失败，请确认服务器装了 Subversion 且目录可写：" + c.out.trim());
 			}
-			configService.refresh();
-			log(ctx, "新建仓库 " + name);
-			return map("id", r.getId());
-		});
+			return tx(() -> {
+				sqlHelper.insertOrUpdate(r);
+				configService.refresh();
+				log(ctx, "新建仓库 " + name);
+				return map("id", r.getId());
+			});
+		}
 	}
 
 	/** 把放在 repo 目录下、还没登记的仓库加进来。默认没人能访问，要再设权限 */
 	@Post
 	@Mapping("/repos/scan")
 	public Map<String, Object> scan(Context ctx) {
-		return tx(() -> {
+		synchronized (LOCK) {
 			Set<String> known = new HashSet<>();
 			for (Repository r : sqlHelper.findAll(Repository.class)) {
 				known.add(r.getName());
 			}
+			List<Repository> add = new ArrayList<>();
 			List<String> added = new ArrayList<>(), bad = new ArrayList<>();
 			File[] fs = svnRead.root().listFiles(f -> new File(f, "db").isDirectory());
 			for (File f : fs == null ? new File[0] : fs) {
@@ -131,18 +135,18 @@ public class RepoApi extends ApiBase {
 					bad.add(f.getName() + "（不是完整的仓库，或没有读取权限）");
 					continue;
 				}
-				// 接管前把原来的配置留一份
-				File conf = new File(f, "conf/svnserve.conf"), old = new File(f, "conf/svnserve.conf.before-svnwebui");
-				if (conf.exists() && !old.exists()) {
-					FileUtil.copy(conf, old, false);
-				}
-				sqlHelper.insertOrUpdate(r);
+				add.add(r);
 				added.add(f.getName());
-				log(ctx, "登记已有仓库 " + f.getName());
 			}
-			configService.refresh();
-			return map("added", added, "bad", bad);
-		});
+			return tx(() -> {
+				for (Repository r : add) {
+					sqlHelper.insertOrUpdate(r);
+					log(ctx, "登记已有仓库 " + r.getName());
+				}
+				configService.refresh();
+				return map("added", added, "bad", bad);
+			});
+		}
 	}
 
 	@Post
@@ -166,6 +170,9 @@ public class RepoApi extends ApiBase {
 			}
 			if (ro != Boolean.TRUE.equals(r.getReadOnly())) {
 				log(ctx, "仓库 " + r.getName() + (ro ? " 设为只读" : " 取消只读"));
+			}
+			if (!all.equals(old) || en != Boolean.TRUE.equals(r.getEnable()) || ro != Boolean.TRUE.equals(r.getReadOnly())) {
+				bump(r);
 			}
 			r.setMark(mark);
 			r.setEnable(en);
@@ -215,6 +222,13 @@ public class RepoApi extends ApiBase {
 		return v == null ? "0" : v;
 	}
 
+	/** 权限版本加一，正在别处编辑的人保存时会得到提醒 */
+	private String bump(Repository r) {
+		String v = String.valueOf(Long.parseLong(ver(r.getId())) + 1);
+		settingService.set("permVer." + r.getId(), v);
+		return v;
+	}
+
 	@Get
 	@Mapping("/perm")
 	public Map<String, Object> perm(Context ctx) {
@@ -227,7 +241,7 @@ public class RepoApi extends ApiBase {
 			Map<String, List<String>> seen = new HashMap<>();
 			List<String> gone = new ArrayList<>();
 			for (String p : snap.paths()) {
-				if (!"/".equals(p) && !svnRead.exists(r, p, seen)) {
+				if (!"/".equals(p) && !svnRead.exists(r, p, seen, true)) {
 					gone.add(p);
 				}
 			}
@@ -314,8 +328,7 @@ public class RepoApi extends ApiBase {
 				}
 				log(ctx, names.get(c[1]) + " 在 " + r.getName() + ("/".equals(c[2]) ? " 整个仓库" : c[2]) + "：" + cn(old) + " → " + cn(c[3]));
 			}
-			String v = String.valueOf(Long.parseLong(ver(r.getId())) + 1);
-			settingService.set("permVer." + r.getId(), v);
+			String v = bump(r);
 			configService.refresh();
 			return map("ver", v);
 		});
@@ -355,12 +368,13 @@ public class RepoApi extends ApiBase {
 	@Mapping("/owners/save")
 	public Map<String, Object> saveOwner(Context ctx) {
 		JSONObject b = body(ctx);
+		Repository r = repo(b.getStr("repoId"));
+		String p = path(b.getStr("path"));
+		if (!svnRead.exists(r, p, new HashMap<>(), false)) {
+			throw new ApiException("仓库里没有这个目录，请刷新页面");
+		}
 		return tx(() -> {
-			Repository r = repo(b.getStr("repoId"));
-			String p = path(b.getStr("path")), ow = str(b, "owner", 64), st = str(b, "status", 10);
-			if (!svnRead.exists(r, p, new HashMap<>())) {
-				throw new ApiException("仓库里没有这个目录，请刷新页面");
-			}
+			String ow = str(b, "owner", 64), st = str(b, "status", 10);
 			if (!Arrays.asList("", "doing", "keep", "done").contains(st)) {
 				throw new ApiException("状态不对");
 			}
