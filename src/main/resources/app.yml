@@ -10,6 +10,7 @@ project:
   beanPackage: com.cym.model
   home: /home/svnWebUI/
   findPass: false
+  legacyPages: false
   
 solon:
   app: 

@@ -53,6 +53,9 @@ public class InitConfig {
 	SettingService settingService;
 	@Inject("${project.findPass}")
 	Boolean findPass;
+	/** 首次启动时的 svn 端口，之后以页面设置为准 */
+	@Inject("${svn.port:3690}")
+	String firstPort;
 	@Inject("${project.beanPackage}")
 	String packageName;
 	@Inject
@@ -88,14 +91,10 @@ public class InitConfig {
 
 		// 初始化svn端口和协议
 		if (settingService.get("port") == null) {
-			settingService.set("port", "3690");
+			settingService.set("port", firstPort);
 		}
 		if (settingService.get("protocol") == null) {
-			if (SystemTool.inDocker()) {
-				settingService.set("protocol", "http");
-			} else {
-				settingService.set("protocol", "svn");
-			}
+			settingService.set("protocol", "svn");
 		}
 
 		// 检查目录读写权限

@@ -1,0 +1,5 @@
+.git
+.local
+target
+web/node_modules
+src/main/resources/static/ui

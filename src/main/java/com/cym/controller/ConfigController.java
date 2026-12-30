@@ -25,6 +25,7 @@ import com.cym.ext.AsycPack;
 import com.cym.model.WebHook;
 import com.cym.service.ConfigService;
 import com.cym.service.SettingService;
+import com.cym.service.SvnServe;
 import com.cym.service.WebHookService;
 import com.cym.utils.BaseController;
 import com.cym.utils.HttpdUtils;
@@ -51,6 +52,8 @@ public class ConfigController extends BaseController {
 	HttpdUtils httpdUtils;
 	@Inject
 	WebHookService webHookService;
+	@Inject
+	SvnServe svnServe;
 
 	@Mapping("")
 	public ModelAndView index() {
@@ -67,35 +70,20 @@ public class ConfigController extends BaseController {
 
 
 
+	/** SVN 服务是否在运行 */
+	public boolean running() {
+		if (SystemTool.inDocker() && "http".equals(settingService.get("protocol"))) {
+			return RuntimeUtil.execForStr("/bin/sh", "-c", "ps -ef|grep httpd").contains("httpd -k start");
+		}
+		if (SystemTool.isWindows()) {
+			return RuntimeUtil.execForStr("tasklist").toLowerCase().contains("svnserve");
+		}
+		return svnServe.runningPid() != null;
+	}
+
 	@Mapping("getStatus")
 	public JsonResult getStatus() {
-		Boolean isRun = false;
-		String status = "";
-
-		String protocol = settingService.get("protocol");
-		if (SystemTool.inDocker() && "http".equals(protocol)) {
-			String[] command = { "/bin/sh", "-c", "ps -ef|grep httpd" };
-			String rs = RuntimeUtil.execForStr(command);
-			isRun = rs.contains("httpd -k start");
-		} else {
-			if (SystemTool.isWindows()) {
-				String[] command = { "tasklist" };
-				String rs = RuntimeUtil.execForStr(command);
-				isRun = rs.toLowerCase().contains("svnserve");
-			} else {
-				String[] command = { "/bin/sh", "-c", "ps -ef|grep svnserve" };
-				String rs = RuntimeUtil.execForStr(command);
-				isRun = rs.contains("svnserve -d -r");
-			}
-		}
-
-		if (isRun) {
-			status = "<span class='green'>已启动</span>";
-		} else {
-			status = "<span class='red'>未启动</span>";
-		}
-
-		return renderSuccess(status);
+		return renderSuccess(running() ? "<span class='green'>已启动</span>" : "<span class='red'>未启动</span>");
 	}
 
 	@Mapping("getWebHook")
@@ -135,15 +123,17 @@ public class ConfigController extends BaseController {
 					logger.info(cmd);
 					Runtime.getRuntime().exec(cmd);
 				} else {
-					String cmd = "svnserve -d -r " + homeConfig.home + "repo --listen-port " + port;
-					logger.info(cmd);
-					Runtime.getRuntime().exec(cmd);
+					String err = svnServe.start(port);
+					if (err != null) {
+						logger.error("svn启动失败: " + err);
+						return renderError("SVN 服务启动失败：" + err);
+					}
 				}
 
 				logger.info("svn启动成功");
 			} catch (Exception e) {
 				logger.error(e.getMessage(), e);
-				logger.info("svn启动失败");
+				return renderError("SVN 服务启动失败：" + e.getMessage());
 			}
 
 			SVNRepositoryFactoryImpl.setup();
@@ -162,8 +152,8 @@ public class ConfigController extends BaseController {
 
 		if (SystemTool.isWindows()) {
 			RuntimeUtil.execForStr("taskkill /f /im svnserve.exe");
-		} else {
-			RuntimeUtil.execForStr("pkill svnserve");
+		} else if (!svnServe.stop()) {
+			return renderError("旧的 SVN 服务没有停下来");
 		}
 
 		return renderSuccess();

@@ -21,6 +21,11 @@ public class AppFilter implements Filter {
 
 	@Override
 	public void doFilter(Context ctx, FilterChain chain) throws Throwable {
+		// 新接口由 ApiFilter 负责登录检查和错误处理
+		if (ctx.path().startsWith("/api/")) {
+			chain.doFilter(ctx);
+			return;
+		}
 		try {
 			if (ctx.path().toLowerCase().contains("adminPage".toLowerCase()) //
 					&& !ctx.path().toLowerCase().contains("/adminPage/login".toLowerCase()) //

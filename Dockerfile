@@ -1,41 +1,42 @@
-FROM alpine:3.24
-ENV LANG=zh_CN.UTF-8 \
-    TZ=Asia/Shanghai \
-    PS1="\u@\h:\w \$ "
+# 构建：docker build -t svnwebui .
+# 运行：见 docker-compose.yml
+# 连不上 Docker Hub 时，可用 --build-arg 换成能访问的镜像地址
 
-RUN apk add --update --no-cache \
-       subversion \
-       apache2 \
-       apache2-webdav \
-       apache2-utils \
-       mod_dav_svn \
-       openjdk8-jre \
-       ttf-dejavu \
-       fontconfig \
-       tzdata \
-       tini \
-    && fc-cache -f -v \
-    && ln -sf /usr/share/zoneinfo/${TZ} /etc/localtime \
-    && echo "${TZ}" > /etc/timezone \
-    && rm -rf /var/cache/apk/* /tmp/*
+ARG NODE_IMAGE=node:22-alpine
+ARG MAVEN_IMAGE=maven:3-eclipse-temurin-17
+ARG RUNTIME_IMAGE=ubuntu:24.04
 
-# 全局Apache原生超时配置
-RUN echo -e "\n# SVN大文件传输全局超时配置" >> /etc/apache2/httpd.conf \
-    && echo "Timeout 900" >> /etc/apache2/httpd.conf \
-    && echo "KeepAlive On" >> /etc/apache2/httpd.conf \
-    && echo "KeepAliveTimeout 60" >> /etc/apache2/httpd.conf \
-    && echo "LimitRequestBody 0" >> /etc/apache2/httpd.conf
+FROM ${NODE_IMAGE} AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
 
-# 先清空原有文件，再逐行写入svn.conf，避免空文件
-RUN rm -f /etc/apache2/conf.d/svn.conf \
-    && echo "<Location /svn>" >> /etc/apache2/conf.d/svn.conf \
-    && echo "    DAV svn" >> /etc/apache2/conf.d/svn.conf \
-    && echo "    SVNParentPath /home/svnWebUI/repos" >> /etc/apache2/conf.d/svn.conf \
-    && echo "    SVNListParentPath On" >> /etc/apache2/conf.d/svn.conf \
-    && echo "    LimitRequestBody 0" >> /etc/apache2/conf.d/svn.conf \
-    && echo "</Location>" >> /etc/apache2/conf.d/svn.conf
+# 只需要这一步的 jar。已经编译好时可以跳过前两步：
+#   docker buildx build --build-context jar=target -t svnwebui .
+FROM ${MAVEN_IMAGE} AS build
+WORKDIR /src
+COPY pom.xml ./
+COPY src ./src
+COPY --from=web /src/src/main/resources/static/ui ./src/main/resources/static/ui
+RUN mvn -q -B package -DskipTests
 
-COPY target/svnWebUI-*.jar /home/svnWebUI.jar
-COPY entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN ["chmod", "+x", "/usr/local/bin/entrypoint.sh"]
-ENTRYPOINT ["tini", "entrypoint.sh"]
+FROM scratch AS jar
+COPY --from=build /src/target/svnWebUI-*.jar /
+
+FROM ${RUNTIME_IMAGE}
+ARG APT_MIRROR=
+RUN if [ -n "$APT_MIRROR" ]; then sed -i "s#http://[a-z.]*ubuntu.com/ubuntu#$APT_MIRROR#" /etc/apt/sources.list.d/ubuntu.sources; fi \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends subversion openjdk-17-jre-headless tini tzdata \
+    && rm -rf /var/lib/apt/lists/*
+ENV LANG=C.UTF-8 TZ=Asia/Shanghai BOOT_OPTIONS=
+COPY --from=jar /svnWebUI-*.jar /opt/svnWebUI.jar
+# 仓库、数据库、日志都在这个目录，一定要映射出来
+RUN mkdir -p /home/svnWebUI /backup && chown 1000:1000 /home/svnWebUI /backup
+USER 1000:1000
+VOLUME /home/svnWebUI
+EXPOSE 6060 3690
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${WEB_PORT:-6060}"]
+ENTRYPOINT ["tini", "-g", "--", "sh", "-c", "exec java -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -Xmx${JAVA_XMX:-512m} -jar /opt/svnWebUI.jar $BOOT_OPTIONS"]

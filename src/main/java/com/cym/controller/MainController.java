@@ -19,6 +19,7 @@ import com.cym.utils.JsonResult;
 import com.cym.utils.SystemTool;
 
 import cn.hutool.core.io.FileUtil;
+import cn.hutool.core.io.resource.ResourceUtil;
 
 @Controller
 @Mapping("")
@@ -32,7 +33,14 @@ public class MainController extends BaseController {
 
 	@Mapping("/")
 	public void jump(Context ctx) {
-		ctx.redirect("/adminPage/login");
+		ctx.headerSet("Cache-Control", "no-cache");
+		ctx.headerSet("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'");
+		if (ResourceUtil.getResource("static/ui/index.html") == null) {
+			ctx.status(500);
+			ctx.outputAsHtml("安装包里没有网页文件。请先在 web 目录执行 npm ci 和 npm run build，再重新打包。");
+			return;
+		}
+		ctx.outputAsHtml(ResourceUtil.readUtf8Str("static/ui/index.html"));
 	}
 
 	@Mapping("/adminPage/main/upload")

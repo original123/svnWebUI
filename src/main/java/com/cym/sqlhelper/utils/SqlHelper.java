@@ -880,7 +880,7 @@ public class SqlHelper extends SqlUtils {
 			}
 
 		} catch (Exception e) {
-			logger.error(e.getMessage(), e);
+			throw new IllegalStateException("读取 " + clazz.getSimpleName() + " 数据失败", e);
 		}
 
 		return list;

@@ -1,12 +1,20 @@
 package com.cym.service;
 
 import java.io.File;
-import java.nio.charset.Charset;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.noear.solon.annotation.Component;
 import org.noear.solon.annotation.Inject;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.cym.config.HomeConfig;
 import com.cym.ext.AsycPack;
@@ -21,6 +29,7 @@ import com.cym.model.User;
 import com.cym.model.WebHook;
 import com.cym.sqlhelper.utils.ConditionAndWrapper;
 import com.cym.sqlhelper.utils.SqlHelper;
+import com.cym.utils.Cmd;
 import com.cym.utils.SvnAdminUtils;
 import com.cym.utils.SystemTool;
 
@@ -31,6 +40,7 @@ import cn.hutool.core.util.StrUtil;
 
 @Component
 public class ConfigService {
+	static final Logger logger = LoggerFactory.getLogger(ConfigService.class);
 	@Inject
 	SqlHelper sqlHelper;
 	@Inject
@@ -44,8 +54,10 @@ public class ConfigService {
 
 	@Inject
 	SvnAdminUtils svnAdminUtils;
+	@Inject
+	PermService permService;
 
-	public void refresh() {
+	public synchronized void refresh() {
 		String passwd = null;
 		if (SystemTool.inDocker() && "http".equals(settingService.get("protocol"))) {
 			passwd = homeConfig.home + "repo/httpdPasswd";
@@ -59,7 +71,7 @@ public class ConfigService {
 		List<String> passwdLines = new ArrayList<>();
 		passwdLines.add("[users]");
 		if (SystemTool.inDocker() && "http".equals(settingService.get("protocol"))) { // 超级用户
-			String pass = RuntimeUtil.execForStr("htpasswd -nb " + svnAdminUtils.adminUserName + " " + svnAdminUtils.adminUserPass);
+			String pass = Cmd.run(10, "htpasswd", "-nb", svnAdminUtils.adminUserName, svnAdminUtils.adminUserPass).out;
 			if (!pass.contains("Usage:")) {
 				passwdLines.add(pass.trim());
 			}
@@ -68,91 +80,34 @@ public class ConfigService {
 		}
 
 		List<User> userList = sqlHelper.findListByQuery(new ConditionAndWrapper().eq(User::getOpen, 0), User.class);
+		userList.removeIf(u -> unsafe("账号", u.getName()) || u.getPass() == null || u.getPass().chars().anyMatch(c -> c < 32));
 		for (User user : userList) {
 			if (SystemTool.inDocker() && "http".equals(settingService.get("protocol"))) {
-				String pass = RuntimeUtil.execForStr("htpasswd -nb " + user.getName() + " " + user.getPass());
+				String pass = Cmd.run(10, "htpasswd", "-nb", user.getName(), user.getPass()).out.trim();
 				passwdLines.add(pass);
 			} else {
 				passwdLines.add(user.getName() + " = " + user.getPass());
 			}
 		}
-		FileUtil.writeLines(passwdLines, passwd, Charset.forName("UTF-8"));
-
-		// 小组
-		List<String> authzLines = new ArrayList<>();
-		authzLines.add("[groups]");
-		List<Group> groupList = sqlHelper.findAll(Group.class);
-		for (Group group : groupList) {
-			String groupStr = group.getName() + " = ";
-
-			List<User> users = groupService.getUserList(group.getId());
-			List<String> names = new ArrayList<>();
-			for (User user : users) {
-				if (user.getOpen() != null && user.getOpen() == 0) {
-					names.add(user.getName());
-				}
-			}
-			List<Group> groups = groupService.getGroupList(group.getId());
-			for (Group groupSlave : groups) {
-				names.add("@" + groupSlave.getName());
-			}
-
-			groupStr += StrUtil.join(",", names);
-			authzLines.add(groupStr);
-		}
+		writeSafe(passwdLines, passwd);
 
 		// 权限
-		ClassPathResource resource = new ClassPathResource("file/svnserve.conf");
+		String want = new ClassPathResource("file/svnserve.conf").readUtf8Str().trim();
 		List<Repository> repositories = sqlHelper.findAll(Repository.class);
+		repositories.removeIf(r -> unsafe("仓库", r.getName()));
+		List<String> authzLines = permService.renderAuthz(repositories, userList, svnAdminUtils.adminUserName);
 		for (Repository repository : repositories) {
-			boolean hasRoot = false; // 是否已配置/的权限
-
-			if (repository.getEnable()) {
-				List<String> paths = getPaths(repository.getId());
-				for (String path : paths) {
-					authzLines.add("[" + repository.getName() + ":" + replaceEnd(path) + "]");
-
-					List<RepositoryGroup> repositoryGroups = sqlHelper.findListByQuery(new ConditionAndWrapper()//
-							.eq(RepositoryGroup::getRepositoryId, repository.getId())//
-							.eq(RepositoryGroup::getPath, path), //
-							RepositoryGroup.class);
-					for (RepositoryGroup repositoryGroup : repositoryGroups) {
-						Group group = sqlHelper.findById(repositoryGroup.getGroupId(), Group.class);
-						if (group != null) {
-							authzLines.add("@" + group.getName() + " = " + val(repositoryGroup.getPermission()));
-						}
-					}
-
-					List<RepositoryUser> repositoryUsers = sqlHelper.findListByQuery(new ConditionAndWrapper()//
-							.eq(RepositoryUser::getRepositoryId, repository.getId())//
-							.eq(RepositoryUser::getPath, path), //
-							RepositoryUser.class);
-					for (RepositoryUser repositoryUser : repositoryUsers) {
-						User user = sqlHelper.findById(repositoryUser.getUserId(), User.class);
-						if (user != null && user.getOpen() != null && user.getOpen() == 0) {
-							authzLines.add(user.getName() + " = " + val(repositoryUser.getPermission()));
-						}
-					}
-
-					if (path.equals("/")) {
-						setSpecialPermission(authzLines, repository);
-						hasRoot = true;
-					}
-
-				}
-			}
-
-			if (!hasRoot) {
-				authzLines.add("[" + repository.getName() + ":/]");
-				setSpecialPermission(authzLines, repository);
-			}
-
 			// 拷贝配置文件
 			String svnserve_conf = homeConfig.home + "/repo/" + repository.getName() + "/conf/svnserve.conf";
-			FileUtil.writeFromStream(resource.getStream(), svnserve_conf);
+			File conf = new File(svnserve_conf);
+			// 仓库目录不在了就不要重新建出半个空目录
+			if (new File(conf.getParentFile().getParentFile(), "db").isDirectory() && !(conf.exists() && want.equals(FileUtil.readUtf8String(conf)))) {
+				FileUtil.mkdir(conf.getParentFile());
+				writeSafe(java.util.Collections.singletonList(want), svnserve_conf);
+			}
 		}
 
-		FileUtil.writeLines(authzLines, authz, Charset.forName("UTF-8"));
+		writeSafe(authzLines, authz);
 
 		// 目录授权
 		if (SystemTool.inDocker() && "http".equals(settingService.get("protocol"))) {
@@ -160,40 +115,31 @@ public class ConfigService {
 		}
 	}
 
-	// 设置特殊权限
-	private void setSpecialPermission(List<String> authzLines, Repository repository) {
-		authzLines.add(svnAdminUtils.adminUserName + " = rw");
-		if (!repository.getAllPermission().equals("no") && repository.getEnable()) { // 全体权限
-			authzLines.add("* = " + val(repository.getAllPermission()));
+	/** 旧数据里的名字可能带有会破坏配置文件格式的字符，跳过它，不能连累其他人 */
+	private boolean unsafe(String kind, String name) {
+		boolean bad = name == null || name.isEmpty() || "@&~$*".indexOf(name.charAt(0)) >= 0 || name.chars().anyMatch(c -> c <= 32 || c == 127 || "=:[]#,/\\\"".indexOf(c) >= 0);
+		if (bad) {
+			logger.error("{}名“{}”含有不支持的字符，已跳过，请改名", kind, name);
 		}
+		return bad;
 	}
 
-	private String val(String permission) {
-		if (permission.equals("no")) {
-			return "";
-		}
-		return permission;
-	}
-
-	// 去掉路径最后的/
-	private String replaceEnd(String permission) {
-		if (permission.endsWith("/") && !permission.equals("/")) {
-			permission = permission.substring(0, permission.length() - 1);
-		}
-		return permission;
-	}
-
-	private List<String> getPaths(String repositoryId) {
-		List<String> paths = new ArrayList<String>();
-		List<String> pathList = sqlHelper.findPropertiesByQuery(new ConditionAndWrapper().eq(RepositoryUser::getRepositoryId, repositoryId), RepositoryUser.class, RepositoryUser::getPath);
-		pathList.addAll(sqlHelper.findPropertiesByQuery(new ConditionAndWrapper().eq(RepositoryGroup::getRepositoryId, repositoryId), RepositoryGroup.class, RepositoryGroup::getPath));
-
-		for (String path : pathList) {
-			if (!paths.contains(path)) {
-				paths.add(path);
+	/** 先写临时文件再替换，svnserve 不会读到写了一半的内容；文件只允许属主读写 */
+	private void writeSafe(List<String> lines, String path) {
+		Path target = Paths.get(path);
+		Path temp = Paths.get(path + ".tmp");
+		try {
+			Files.deleteIfExists(temp);
+			Files.createFile(temp);
+			// http 方式由 apache 用户读取，权限交给后面的 chown 处理
+			if (!SystemTool.isWindows()) {
+				Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("rw-------"));
 			}
+			Files.write(temp, (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8));
+			Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+		} catch (IOException e) {
+			throw new IllegalStateException("写入 " + target.getFileName() + " 失败", e);
 		}
-		return paths;
 	}
 
 	public AsycPack getAsycPack() {

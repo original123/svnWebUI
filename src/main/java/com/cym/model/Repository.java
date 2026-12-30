@@ -20,6 +20,18 @@ public class Repository extends BaseModel {
 	@InitValue("true")
 	Boolean enable;
 
+	/** 只读封存：所有人最多只能看 */
+	@InitValue("false")
+	Boolean readOnly;
+
+	public Boolean getReadOnly() {
+		return readOnly;
+	}
+
+	public void setReadOnly(Boolean readOnly) {
+		this.readOnly = readOnly;
+	}
+
 	public Boolean getEnable() {
 		return enable;
 	}
