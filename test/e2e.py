@@ -43,7 +43,7 @@ try:
     adm = {'name': 'boss', 'trueName': '管理员', 'pass': 'Str0ng-Pass-01'}
     ok('口令不对不能初始化', a('setup', {**adm, 'token': 'x'})[0] == 400); tk = (H/'setup-token.txt').read_text().strip()
     ok('弱密码不能初始化', a('setup', {**adm, 'pass': 'boss123456', 'token': tk})[0] == 400); c, j = a('setup', {**adm, 'token': tk}); ok('初始化成功', c == 200, j); ok('不能重复初始化', Api()('setup', {**adm, 'token': tk})[0] == 400)
-    ok('口令文件已删除', not (H/'setup-token.txt').exists()); ok('没登录被拒', Api()('users')[0] == 401); ok('缺少跨站请求头被拒', a('repos/create', {'name': 'x'}, head=False)[0] == 403)
+    ok('数据库只有属主能读写', (H/'sqlite.db').stat().st_mode & 0o77 == 0); ok('口令文件已删除', not (H/'setup-token.txt').exists()); ok('没登录被拒', Api()('users')[0] == 401); ok('缺少跨站请求头被拒', a('repos/create', {'name': 'x'}, head=False)[0] == 403)
     code = lambda x: sh('curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '--path-as-is', f'http://127.0.0.1:{P}{x}').stdout
     ok('旧页面已关闭', all(code(x) == '404' for x in ('/adminPage/login', '/adminPage/user/detail?id=1', '/adminPage/user/.js', '//adminPage/user', '/adminpage/config', '/%61dminPage/user')))
     ok('首页能打开', 'html' in sh('curl', '-s', f'http://127.0.0.1:{P}/').stdout.lower()); ok('启动没有影响别的 svnserve', procs[0].poll() is None)

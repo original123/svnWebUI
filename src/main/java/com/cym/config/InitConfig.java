@@ -103,6 +103,15 @@ public class InitConfig {
 			return;
 		}
 
+		// 数据库里有明文密码（svnserve 的要求），只允许属主读写
+		File db = new File(homeConfig.home + "sqlite.db");
+		if (db.exists() && !SystemTool.isWindows()) {
+			db.setReadable(false, false);
+			db.setWritable(false, false);
+			db.setReadable(true, true);
+			db.setWritable(true, true);
+		}
+
 		// 创建仓库目录
 		FileUtil.mkdir(homeConfig.home + "repo");
 		FileUtil.mkdir(homeConfig.home + "temp");

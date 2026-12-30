@@ -39,4 +39,4 @@ USER 1000:1000
 VOLUME /home/svnWebUI
 EXPOSE 6060 3690
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/${WEB_PORT:-6060}"]
-ENTRYPOINT ["tini", "-g", "--", "sh", "-c", "exec java -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -Xmx${JAVA_XMX:-512m} -jar /opt/svnWebUI.jar $BOOT_OPTIONS"]
+ENTRYPOINT ["tini", "-g", "--", "sh", "-c", "umask 077; exec java -Dfile.encoding=UTF-8 -Dsun.jnu.encoding=UTF-8 -Xmx${JAVA_XMX:-512m} -jar /opt/svnWebUI.jar $BOOT_OPTIONS"]
